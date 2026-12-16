@@ -6,6 +6,16 @@ Incluye un servidor MCP (`/mcp`) con 31 herramientas para consultar tu estado fi
 
 ![Vista del Resumen en Finanzas](docs/screenshots/resumen.png)
 
+## Capturas
+
+| Presupuesto | Deudas y tarjetas |
+| :---: | :---: |
+| ![Presupuesto](docs/screenshots/presupuesto.png) | ![Deudas y tarjetas](docs/screenshots/deudas.png) |
+
+| Dinero y ahorros |
+| :---: |
+| ![Dinero y ahorros](docs/screenshots/ahorros.png) |
+
 ## Qué trae
 
 - **Resumen:** balance mensual o quincenal, guía 50/30/20, gastado frente a lo presupuestado del mes, dinero actual (disponible hoy y ahorrado), patrimonio neto, colchón de emergencia y cuenta regresiva al próximo ingreso.
