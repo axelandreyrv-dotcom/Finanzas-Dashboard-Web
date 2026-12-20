@@ -187,12 +187,12 @@ describe("pagos de deudas", () => {
   it("calcula el avance, lo pagado y los intereses", () => {
     let d = applyPayment(card(), 100_000, "2026-12-05", "p1");
     d = applyPayment(d, 115_000, "2027-01-05", "p2");
-    const pr = debtProgress(d);
+    const pr = debtProgress(d, 1);
     expect(pr.count).toBe(2);
     expect(pr.paid).toBe(215_000);
     expect(pr.interest).toBe(15_000 + 12_450);
     expect(pr.ratio).toBeCloseTo((500_000 - d.balance) / 500_000);
-    expect(debtProgress(card()).ratio).toBeNull();
+    expect(debtProgress(card(), 1).ratio).toBeNull();
   });
 });
 
@@ -245,7 +245,7 @@ describe("casos borde de pagos (revisión)", () => {
 
   it("sin pagos no hay avance aunque exista saldo original", () => {
     const d = removePayment(applyPayment(card(), 100_000, "2026-12-05", "p"), "p");
-    expect(debtProgress(d).ratio).toBeNull();
+    expect(debtProgress(d, 1).ratio).toBeNull();
     expect(totalPayments({ ...emptyBudget(), debts: [d] })).toBe(0);
   });
 
@@ -335,5 +335,61 @@ describe("tarjetas de crédito", () => {
     const updated = applyPayment(b.debts[1]!, 45_000, "2026-12-15", "p1", 500);
     expect(updated.balance).toBe(0);
     expect(updated.balanceUsd).toBe(50);
+  });
+});
+
+describe("pagos bimoneda (₡ y $)", () => {
+  const usdCard = (): Debt => ({ id: "d", name: "Tarjeta USD", payment: 0, rate: 0, balance: 0, balanceUsd: 100 });
+
+  it("borrar un pago devuelve su parte exacta al saldo en colones y en dólares", () => {
+    const rate = 500;
+    const d = applyPayment(usdCard(), 10_000, "2026-12-05", "p1", rate);
+    expect(d.balance).toBe(0);
+    expect(d.balanceUsd).toBe(80);
+    expect(d.payments?.[0]).toMatchObject({ principalCrc: 0, principalUsd: 20 });
+    const back = removePayment(d, "p1");
+    expect(back.balance).toBe(0);
+    expect(back.balanceUsd).toBe(100);
+    expect(back.payments).toEqual([]);
+  });
+
+  it("con intereses también restaura el reparto original sin depender del tipo de cambio actual", () => {
+    const rate = 500;
+    const d = applyPayment({ ...usdCard(), rate: 36 }, 10_000, "2026-12-05", "p1", rate);
+    expect(d.balanceUsd).toBe(83);
+    expect(d.payments?.[0]).toMatchObject({ interest: 1500, principal: 8500 });
+    const back = removePayment(d, "p1");
+    expect(back.balance).toBe(0);
+    expect(back.balanceUsd).toBe(100);
+    expect(debtBalance(back, 600)).toBe(60_000);
+  });
+
+  it("el avance usa el saldo total (colones + dólares) y no solo los colones", () => {
+    const rate = 500;
+    const d = applyPayment(usdCard(), 10_000, "2026-12-05", "p1", rate);
+    expect(debtProgress(d, rate).ratio).toBeCloseTo(0.2);
+  });
+
+  it("al borrar el pago que llevó los intereses, el heredero conserva el reparto bimoneda", () => {
+    const rate = 500;
+    let d = applyPayment({ ...usdCard(), rate: 36 }, 10_000, "2026-12-05", "p1", rate); // 1500 int + 8500 cap → USD 83
+    d = applyPayment(d, 5_000, "2026-12-20", "p2", rate); // 0 int + 5000 cap → USD 73
+    expect(d.balanceUsd).toBe(73);
+    const back = removePayment(d, "p1");
+    // como si solo se hubiera pagado 5000 el 20/12: 1500 int + 3500 cap → USD 100 − 7
+    expect(back.balance).toBe(0);
+    expect(back.balanceUsd).toBe(93);
+    expect(back.payments).toHaveLength(1);
+    expect(back.payments?.[0]).toMatchObject({ id: "p2", interest: 1500, principal: 3500, principalCrc: 0, principalUsd: 7 });
+    const final = removePayment(back, "p2");
+    expect(final.balance).toBe(0);
+    expect(final.balanceUsd).toBe(100);
+  });
+
+  it("acepta pagos bimoneda antiguos sin reparto guardado", async () => {
+    const { budgetSchema } = await import("./schema");
+    const b = emptyBudget();
+    b.debts = [{ id: "d", name: "", payment: 0, rate: 0, balance: 0, balanceUsd: 100, payments: [{ id: "p", date: "2026-12-05", amount: 1, interest: 0, principal: 1 }] }];
+    expect(budgetSchema.safeParse(b).success).toBe(true);
   });
 });

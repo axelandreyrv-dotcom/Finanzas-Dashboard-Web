@@ -190,9 +190,6 @@ export function applyPayment(d: Debt, amount: number, date: string, id: string, 
   const curBalance = debtBalance(d, exchangeRate);
   const pv = previewPayment(d, amount, date, exchangeRate);
   if (pv.amount <= 0) return d;
-  const payment: Payment = { id, date, amount: pv.amount, interest: pv.interest, principal: pv.principal };
-  const payments = [payment, ...(d.payments ?? [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_PAYMENTS);
-  if (!payments.some((p) => p.id === id)) return d;
 
   // En tarjetas bimoneda (balanceUsd > 0), descuenta primero colones y el remanente de dólares.
   if (d.balanceUsd && d.balanceUsd > 0 && exchangeRate > 0) {
@@ -209,9 +206,51 @@ export function applyPayment(d: Debt, amount: number, date: string, id: string, 
     } else {
       nextCrc = round2(Math.min(nextCrc - pv.principal, MAX_MONEY));
     }
+    const payment: Payment = {
+      id,
+      date,
+      amount: pv.amount,
+      interest: pv.interest,
+      principal: pv.principal,
+      principalCrc: round2(d.balance - nextCrc),
+      principalUsd: round2(d.balanceUsd - nextUsd),
+    };
+    const payments = [payment, ...(d.payments ?? [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_PAYMENTS);
+    if (!payments.some((p) => p.id === id)) return d;
     return { ...d, original: d.original ?? curBalance, balance: nextCrc, balanceUsd: nextUsd, payments };
   }
+
+  const payment: Payment = { id, date, amount: pv.amount, interest: pv.interest, principal: pv.principal };
+  const payments = [payment, ...(d.payments ?? [])].sort((a, b) => b.date.localeCompare(a.date)).slice(0, MAX_PAYMENTS);
+  if (!payments.some((p) => p.id === id)) return d;
   return { ...d, original: d.original ?? d.balance, balance: pv.balance, payments };
+}
+
+/** Ajusta el reparto del pago heredado cuando recibe los intereses de un pago borrado. */
+function reassignInterest(heir: Payment, interest: number): { payment: Payment; crcBack: number; usdBack: number } {
+  const principal = round2(heir.amount - interest);
+  if (heir.principalCrc === undefined && heir.principalUsd === undefined) {
+    return { payment: { ...heir, interest, principal }, crcBack: interest, usdBack: 0 };
+  }
+  const crc = heir.principalCrc ?? 0;
+  const usd = heir.principalUsd ?? 0;
+  let nextCrc = crc;
+  let nextUsd = usd;
+  if (interest <= crc) {
+    nextCrc = round2(crc - interest);
+  } else if (usd > 0) {
+    const remCrc = round2(interest - crc);
+    const rate = (round2(heir.principal) - crc) / usd;
+    nextCrc = 0;
+    if (rate > 0) nextUsd = round2(usd - remCrc / rate);
+  } else {
+    nextCrc = round2(crc - interest);
+  }
+  return {
+    payment: { ...heir, interest, principal, principalCrc: nextCrc, principalUsd: nextUsd },
+    crcBack: round2(crc - nextCrc),
+    usdBack: round2(usd - nextUsd),
+  };
 }
 
 /**
@@ -224,13 +263,30 @@ export function removePayment(d: Debt, paymentId: string): Debt {
   if (!p) return d;
   let rest = ps.filter((x) => x.id !== paymentId);
   let giveBack = p.principal;
+  let backCrc = p.principalCrc ?? 0;
+  let backUsd = p.principalUsd ?? 0;
+  const hasSplit = p.principalCrc !== undefined || p.principalUsd !== undefined;
   if (p.interest > 0) {
     const month = p.date.slice(0, 7);
     const heir = [...rest].reverse().find((x) => x.date.slice(0, 7) === month);
     if (heir) {
-      rest = rest.map((x) => (x.id === heir.id ? { ...x, interest: p.interest, principal: round2(x.amount - p.interest) } : x));
-      giveBack = p.amount;
+      const reassigned = reassignInterest(heir, p.interest);
+      rest = rest.map((x) => (x.id === heir.id ? reassigned.payment : x));
+      if (hasSplit) {
+        backCrc = round2(backCrc + reassigned.crcBack);
+        backUsd = round2(backUsd + reassigned.usdBack);
+      } else {
+        giveBack = p.amount;
+      }
     }
+  }
+  if (hasSplit) {
+    return {
+      ...d,
+      balance: round2(Math.min(Math.max(0, d.balance + backCrc), MAX_MONEY)),
+      balanceUsd: round2(Math.min(Math.max(0, (d.balanceUsd ?? 0) + backUsd), MAX_MONEY)),
+      payments: rest,
+    };
   }
   return { ...d, balance: round2(Math.min(Math.max(0, d.balance + giveBack), MAX_MONEY)), payments: rest };
 }
@@ -243,12 +299,13 @@ export interface DebtProgress {
   count: number;
 }
 
-export function debtProgress(d: Debt): DebtProgress {
+export function debtProgress(d: Debt, exchangeRate: number): DebtProgress {
   const ps = d.payments ?? [];
   const paid = round2(sum(ps.map((p) => p.amount)));
   const interest = round2(sum(ps.map((p) => p.interest)));
   const o = d.original ?? 0;
-  const ratio = o > 0 && ps.length > 0 ? Math.min(Math.max((o - d.balance) / o, 0), 1) : null;
+  const current = debtBalance(d, exchangeRate);
+  const ratio = o > 0 && ps.length > 0 ? Math.min(Math.max((o - current) / o, 0), 1) : null;
   return { ratio, paid, interest, count: ps.length };
 }
 
