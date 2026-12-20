@@ -253,7 +253,7 @@ export function createFinanzasMcpServer(db: D1Database, userId: string, scope: s
             monthlyPayment: d.payment,
             annualRatePct: d.rate,
             monthsToPayoff: kind === "card" && d.payInFull ? null : monthsToPayoff({ ...d, balance: totalBalanceCrc }),
-            progress: debtProgress(d),
+            progress: debtProgress(d, b.exchangeRate),
             recentPayments: (d.payments ?? []).slice(0, 10),
           };
         }),

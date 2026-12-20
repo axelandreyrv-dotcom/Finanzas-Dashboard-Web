@@ -29,6 +29,10 @@ export const paymentSchema = z.object({
   interest: money,
   /** Lo que bajó el saldo. Negativo si el pago no cubrió los intereses (el saldo subió). */
   principal: z.number().finite().min(-1e12).max(1e12),
+  /** Parte del principal aplicada al saldo en colones (pagos bimoneda; negativa si el saldo subió). */
+  principalCrc: z.number().finite().min(-1e12).max(1e12).optional(),
+  /** Parte del principal aplicada al saldo en dólares (pagos bimoneda; negativa si el saldo subió). */
+  principalUsd: z.number().finite().min(-1e12).max(1e12).optional(),
 });
 
 export const debtKindSchema = z.enum(["loan", "card"]);

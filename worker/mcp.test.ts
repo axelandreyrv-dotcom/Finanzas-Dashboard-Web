@@ -86,4 +86,52 @@ describe("Servidor MCP en modo self-hosted", () => {
     });
     expect(JSON.parse(sum.json.result.content[0].text).monthSpending.spent).toBe(15_000);
   });
+
+  it("borrar un pago bimoneda por MCP restaura los saldos en colones y dólares", async () => {
+    await mcpCall(TOKEN, {
+      jsonrpc: "2.0",
+      id: 10,
+      method: "tools/call",
+      params: { name: "update_profile_and_settings", arguments: { exchangeRate: 500, exchangeAuto: false } },
+    });
+    const created = await mcpCall(TOKEN, {
+      jsonrpc: "2.0",
+      id: 11,
+      method: "tools/call",
+      params: { name: "create_debt", arguments: { kind: "card", name: "Visa USD", balance: 0, balanceUsd: 100, rate: 0 } },
+    });
+    expect(created.json.result.isError).toBeUndefined();
+    const debtId = JSON.parse(created.json.result.content[0].text).debt.id;
+
+    const paid = await mcpCall(TOKEN, {
+      jsonrpc: "2.0",
+      id: 12,
+      method: "tools/call",
+      params: { name: "record_debt_payment", arguments: { debt: "Visa USD", amount: 10_000, date: "2026-12-05" } },
+    });
+    expect(paid.json.result.isError).toBeUndefined();
+
+    const afterPay = JSON.parse(
+      (await mcpCall(TOKEN, { jsonrpc: "2.0", id: 13, method: "tools/call", params: { name: "get_debts", arguments: {} } })).json.result.content[0].text,
+    ).debts[0];
+    expect(afterPay.balanceCrc).toBe(0);
+    expect(afterPay.balanceUsd).toBe(80);
+    expect(afterPay.progress.ratio).toBeCloseTo(0.2);
+    const paymentId = afterPay.recentPayments[0].id;
+
+    const deleted = await mcpCall(TOKEN, {
+      jsonrpc: "2.0",
+      id: 14,
+      method: "tools/call",
+      params: { name: "delete_debt_payment", arguments: { debt: debtId, paymentId } },
+    });
+    expect(deleted.json.result.isError).toBeUndefined();
+
+    const afterUndo = JSON.parse(
+      (await mcpCall(TOKEN, { jsonrpc: "2.0", id: 15, method: "tools/call", params: { name: "get_debts", arguments: {} } })).json.result.content[0].text,
+    ).debts[0];
+    expect(afterUndo.balanceCrc).toBe(0);
+    expect(afterUndo.balanceUsd).toBe(100);
+    expect(afterUndo.totalBalanceCrc).toBe(50_000);
+  });
 });

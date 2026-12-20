@@ -30,7 +30,7 @@ export function DebtPayments({ debt: d }: { debt: Debt }) {
   const [date, setDate] = useState(today);
 
   const show = (crc: number) => money(toDisplay(crc, "monthly", view.currency, b.exchangeRate), view.currency);
-  const progress = debtProgress(d);
+  const progress = debtProgress(d, b.exchangeRate);
   const payments = d.payments ?? [];
   const max = today();
   const validDate = isValidIsoDate(date) && date <= max;
